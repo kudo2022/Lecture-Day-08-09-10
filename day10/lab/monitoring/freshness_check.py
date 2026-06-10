@@ -1,7 +1,9 @@
 """
-Kiểm tra freshness từ manifest pipeline (SLA đơn giản theo giờ).
+Simple freshness check based on the pipeline manifest.
 
-Sinh viên mở rộng: đọc watermark DB, so sánh với clock batch, v.v.
+PASS: comfortably within SLA
+WARN: timestamp missing or getting close to the SLA boundary
+FAIL: freshness SLA exceeded or manifest missing
 """
 
 from __future__ import annotations
@@ -16,7 +18,6 @@ def parse_iso(ts: str) -> datetime | None:
     if not ts:
         return None
     try:
-        # Cho phép "2026-04-10T08:00:00" không có timezone
         if ts.endswith("Z"):
             return datetime.fromisoformat(ts.replace("Z", "+00:00"))
         dt = datetime.fromisoformat(ts)
@@ -34,9 +35,10 @@ def check_manifest_freshness(
     now: datetime | None = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """
-    Trả về ("PASS" | "WARN" | "FAIL", detail dict).
+    Return ("PASS" | "WARN" | "FAIL", detail dict).
 
-    Đọc trường `latest_exported_at` hoặc max exported_at trong cleaned summary.
+    Freshness is measured from `latest_exported_at` when available, otherwise from
+    the run timestamp.
     """
     now = now or datetime.now(timezone.utc)
     if not manifest_path.is_file():
@@ -54,6 +56,8 @@ def check_manifest_freshness(
         "age_hours": round(age_hours, 3),
         "sla_hours": sla_hours,
     }
-    if age_hours <= sla_hours:
+    if age_hours <= sla_hours * 0.75:
         return "PASS", detail
+    if age_hours <= sla_hours:
+        return "WARN", {**detail, "reason": "approaching_freshness_sla"}
     return "FAIL", {**detail, "reason": "freshness_sla_exceeded"}

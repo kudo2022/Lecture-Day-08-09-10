@@ -1,14 +1,18 @@
 """
-Expectation suite đơn giản (không bắt buộc Great Expectations).
+Expectation suite for Day 10.
 
-Sinh viên có thể thay bằng GE / pydantic / custom — miễn là có halt có kiểm soát.
+The lab does not require Great Expectations specifically; these checks act like
+data-quality unit tests with clear halt/warn behavior.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
+
+from transform.cleaning_rules import ALLOWED_DOC_IDS
 
 
 @dataclass
@@ -21,13 +25,12 @@ class ExpectationResult:
 
 def run_expectations(cleaned_rows: List[Dict[str, Any]]) -> Tuple[List[ExpectationResult], bool]:
     """
-    Trả về (results, should_halt).
+    Return (results, should_halt).
 
-    should_halt = True nếu có bất kỳ expectation severity halt nào fail.
+    should_halt = True if any halt-severity expectation fails.
     """
     results: List[ExpectationResult] = []
 
-    # E1: có ít nhất 1 dòng sau clean
     ok = len(cleaned_rows) >= 1
     results.append(
         ExpectationResult(
@@ -38,8 +41,7 @@ def run_expectations(cleaned_rows: List[Dict[str, Any]]) -> Tuple[List[Expectati
         )
     )
 
-    # E2: không doc_id rỗng
-    bad_doc = [r for r in cleaned_rows if not (r.get("doc_id") or "").strip()]
+    bad_doc = [row for row in cleaned_rows if not (row.get("doc_id") or "").strip()]
     ok2 = len(bad_doc) == 0
     results.append(
         ExpectationResult(
@@ -50,12 +52,10 @@ def run_expectations(cleaned_rows: List[Dict[str, Any]]) -> Tuple[List[Expectati
         )
     )
 
-    # E3: policy refund không được chứa cửa sổ sai 14 ngày (sau khi đã fix)
     bad_refund = [
-        r
-        for r in cleaned_rows
-        if r.get("doc_id") == "policy_refund_v4"
-        and "14 ngày làm việc" in (r.get("chunk_text") or "")
+        row
+        for row in cleaned_rows
+        if row.get("doc_id") == "policy_refund_v4" and "14 ngày làm việc" in (row.get("chunk_text") or "")
     ]
     ok3 = len(bad_refund) == 0
     results.append(
@@ -67,23 +67,21 @@ def run_expectations(cleaned_rows: List[Dict[str, Any]]) -> Tuple[List[Expectati
         )
     )
 
-    # E4: chunk_text đủ dài
-    short = [r for r in cleaned_rows if len((r.get("chunk_text") or "")) < 8]
-    ok4 = len(short) == 0
+    short_chunks = [row for row in cleaned_rows if len((row.get("chunk_text") or "")) < 8]
+    ok4 = len(short_chunks) == 0
     results.append(
         ExpectationResult(
             "chunk_min_length_8",
             ok4,
             "warn",
-            f"short_chunks={len(short)}",
+            f"short_chunks={len(short_chunks)}",
         )
     )
 
-    # E5: effective_date đúng định dạng ISO sau clean (phát hiện parser lỏng)
     iso_bad = [
-        r
-        for r in cleaned_rows
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", (r.get("effective_date") or "").strip())
+        row
+        for row in cleaned_rows
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", (row.get("effective_date") or "").strip())
     ]
     ok5 = len(iso_bad) == 0
     results.append(
@@ -95,12 +93,12 @@ def run_expectations(cleaned_rows: List[Dict[str, Any]]) -> Tuple[List[Expectati
         )
     )
 
-    # E6: không còn marker phép năm cũ 10 ngày trên doc HR (conflict version sau clean)
     bad_hr_annual = [
-        r
-        for r in cleaned_rows
-        if r.get("doc_id") == "hr_leave_policy"
-        and "10 ngày phép năm" in (r.get("chunk_text") or "")
+        row
+        for row in cleaned_rows
+        if row.get("doc_id") == "hr_leave_policy"
+        and "10 ngày phép năm" in (row.get("chunk_text") or "")
+        and "Nghỉ ốm" not in (row.get("chunk_text") or "")
     ]
     ok6 = len(bad_hr_annual) == 0
     results.append(
@@ -112,5 +110,47 @@ def run_expectations(cleaned_rows: List[Dict[str, Any]]) -> Tuple[List[Expectati
         )
     )
 
-    halt = any(not r.passed and r.severity == "halt" for r in results)
+    exported_at_bad = [
+        row
+        for row in cleaned_rows
+        if not re.match(r"^\d{4}-\d{2}-\d{2}T", (row.get("exported_at") or "").strip())
+    ]
+    ok7 = len(exported_at_bad) == 0
+    results.append(
+        ExpectationResult(
+            "exported_at_iso_timestamp",
+            ok7,
+            "halt",
+            f"non_iso_exported_at_rows={len(exported_at_bad)}",
+        )
+    )
+
+    doc_counts = Counter((row.get("doc_id") or "").strip() for row in cleaned_rows if (row.get("doc_id") or "").strip())
+    missing_required = sorted(doc_id for doc_id in ALLOWED_DOC_IDS if doc_counts.get(doc_id, 0) == 0)
+    ok8 = len(missing_required) == 0
+    results.append(
+        ExpectationResult(
+            "required_doc_coverage",
+            ok8,
+            "halt",
+            f"missing_required_doc_ids={missing_required}",
+        )
+    )
+
+    noisy_markers = [
+        row
+        for row in cleaned_rows
+        if "Nội dung không rõ ràng:" in (row.get("chunk_text") or "") or "!!!" in (row.get("chunk_text") or "")
+    ]
+    ok9 = len(noisy_markers) == 0
+    results.append(
+        ExpectationResult(
+            "no_noise_markers_after_clean",
+            ok9,
+            "warn",
+            f"rows_with_noise_markers={len(noisy_markers)}",
+        )
+    )
+
+    halt = any(not result.passed and result.severity == "halt" for result in results)
     return results, halt

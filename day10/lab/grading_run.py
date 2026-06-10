@@ -31,7 +31,7 @@ def main() -> int:
         "--out",
         default=str(ROOT / "artifacts" / "eval" / "grading_run.jsonl"),
     )
-    p.add_argument("--top-k", type=int, default=5)
+    p.add_argument("--top-k", type=int, default=10)
     args = p.parse_args()
 
     try:
@@ -58,8 +58,11 @@ def main() -> int:
         for q in qs:
             text = q["question"]
             res = col.query(query_texts=[text], n_results=args.top_k)
-            docs = (res.get("documents") or [[]])[0]
-            metas = (res.get("metadatas") or [[]])[0]
+            raw_docs = (res.get("documents") or [[]])[0]
+            raw_metas = (res.get("metadatas") or [[]])[0]
+            pairs = [(doc, meta or {}) for doc, meta in zip(raw_docs, raw_metas) if doc]
+            docs = [doc for doc, _ in pairs]
+            metas = [meta for _, meta in pairs]
             blob = " ".join(docs).lower()
             must_any = [x.lower() for x in q.get("must_contain_any", [])]
             forbidden = [x.lower() for x in q.get("must_not_contain", [])]

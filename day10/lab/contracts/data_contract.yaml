@@ -1,60 +1,90 @@
-# Data contract — Lab Day 10 (tiếp nối artifact CS + IT Helpdesk)
-# Sinh viên bổ sung owner, SLA freshness, và nguồn canonical.
+# Data contract - Lab Day 10 (CS + IT Helpdesk knowledge export)
 
-version: "1.0"
+version: "1.1"
 dataset: "kb_chunk_export"
-owner_team: "__TODO__"
+owner_team: "AI Platform + IT Operations"
 
 schema_cleaned:
   chunk_id:
     type: string
     required: true
-    description: "ID ổn định sau clean (thường hash hoặc doc_id + seq)"
+    description: "Stable ID derived from doc_id + effective_date + normalized chunk_text"
   doc_id:
     type: string
     required: true
-    description: "Khóa logic tài liệu nguồn (vd policy_refund_v4)"
+    description: "Logical source document ID (for example policy_refund_v4)"
   chunk_text:
     type: string
     required: true
     constraints:
       min_length: 8
+      must_not_contain:
+        - "Nội dung không rõ ràng:"
+        - "!!!"
   effective_date:
     type: date
     required: true
+    description: "Business effective date normalized to YYYY-MM-DD"
   exported_at:
     type: datetime
     required: true
+    description: "Source export timestamp normalized to ISO-8601"
 
 quality_rules:
+  - id: "registered_source_only"
+    severity: "halt"
+    description: "Only doc_ids declared in allowed_doc_ids can reach the cleaned layer"
+  - id: "contract_effective_date_cutoff"
+    severity: "halt"
+    description: "Rows older than the canonical document version cutoff are quarantined"
   - id: "no_duplicate_chunk_text"
     severity: "warn"
+    description: "Duplicate normalized chunk_text values are quarantined"
   - id: "no_stale_refund_window"
-    description: "Không được để chunk policy refund chứa cửa sổ 14 ngày (lệch so với v4 = 7 ngày)"
     severity: "halt"
+    description: "Refund chunks must not retain the outdated 14-day window"
+  - id: "no_stale_hr_annual_leave"
+    severity: "halt"
+    description: "HR annual-leave chunks must resolve to the 2026 policy (12/15/18 days)"
+  - id: "exported_at_iso_timestamp"
+    severity: "halt"
+    description: "Cleaned rows must carry a valid ISO-8601 exported_at timestamp"
 
 freshness:
   measured_at: "publish"  # ingest | cleaned | publish
   sla_hours: 24
-  alert_channel: "__TODO__"
+  warn_threshold_ratio: 0.75
+  alert_channel: "#incident-p1 / on-call data channel"
 
 canonical_sources:
   - path: "data/docs/policy_refund_v4.txt"
     doc_id: "policy_refund_v4"
+    owner: "CS Operations"
   - path: "data/docs/sla_p1_2026.txt"
     doc_id: "sla_p1_2026"
+    owner: "IT Support"
   - path: "data/docs/it_helpdesk_faq.txt"
     doc_id: "it_helpdesk_faq"
+    owner: "IT Helpdesk"
   - path: "data/docs/hr_leave_policy.txt"
     doc_id: "hr_leave_policy"
+    owner: "HR Operations"
+  - path: "data/docs/access_control_sop.txt"
+    doc_id: "access_control_sop"
+    owner: "IT Security"
 
-# Baseline allowlist export — nhóm mở rộng doc mới phải đồng bộ cleaning_rules + contract.
 allowed_doc_ids:
   - policy_refund_v4
   - sla_p1_2026
   - it_helpdesk_faq
   - hr_leave_policy
+  - access_control_sop
 
-# Merit/Distinction: có thể đưa cutoff versioning vào env và tham chiếu ở đây (tránh hard-code trong code).
 policy_versioning:
   hr_leave_min_effective_date: "2026-01-01"
+  doc_min_effective_dates:
+    policy_refund_v4: "2026-02-01"
+    sla_p1_2026: "2026-01-15"
+    it_helpdesk_faq: "2026-01-20"
+    hr_leave_policy: "2026-01-01"
+    access_control_sop: "2026-01-01"

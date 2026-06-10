@@ -34,7 +34,7 @@ def main() -> int:
         default=str(ROOT / "artifacts" / "eval" / "before_after_eval.csv"),
         help="CSV kết quả",
     )
-    parser.add_argument("--top-k", type=int, default=3)
+    parser.add_argument("--top-k", type=int, default=10)
     args = parser.parse_args()
 
     try:
@@ -81,8 +81,11 @@ def main() -> int:
         for q in questions:
             text = q["question"]
             res = col.query(query_texts=[text], n_results=args.top_k)
-            docs = (res.get("documents") or [[]])[0]
-            metas = (res.get("metadatas") or [[]])[0]
+            raw_docs = (res.get("documents") or [[]])[0]
+            raw_metas = (res.get("metadatas") or [[]])[0]
+            pairs = [(doc, meta or {}) for doc, meta in zip(raw_docs, raw_metas) if doc]
+            docs = [doc for doc, _ in pairs]
+            metas = [meta for _, meta in pairs]
             top_doc = (metas[0] or {}).get("doc_id", "") if metas else ""
             preview = (docs[0] or "")[:180].replace("\n", " ") if docs else ""
             blob = " ".join(docs).lower()
